@@ -1,6 +1,8 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { StyleSheet, View } from 'react-native';
+import { BlurView } from 'expo-blur';
 import { Colors, FontSize } from '../../lib/theme';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -19,13 +21,24 @@ export default function TabLayout() {
       screenOptions={{
         headerShown: false,
         tabBarStyle: {
-          backgroundColor: Colors.background,
-          borderTopColor: 'rgba(255,255,255,0.06)',
+          position: 'absolute',
+          backgroundColor: 'transparent',
+          borderTopColor: 'rgba(255,255,255,0.1)',
           borderTopWidth: 1,
+          borderTopLeftRadius: 24,
+          borderTopRightRadius: 24,
           height: 70,
           paddingBottom: 12,
           paddingTop: 8,
+          elevation: 0,
         },
+        tabBarBackground: () => (
+          <View style={[StyleSheet.absoluteFill, { borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden' }]}>
+            <BlurView tint="dark" intensity={80} style={StyleSheet.absoluteFill} />
+            {/* Black overlay to guarantee a pitch-black blur effect */}
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)' }]} />
+          </View>
+        ),
         tabBarActiveTintColor: Colors.primary,
         tabBarInactiveTintColor: Colors.foregroundMuted,
         tabBarLabelStyle: {

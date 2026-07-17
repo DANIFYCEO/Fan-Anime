@@ -52,9 +52,9 @@ export function AnimeCard({ anime, size = 'md', rank, sectionKey }: AnimeCardPro
     >
       <View style={[styles.card, { width: dims.width, height: dims.height }]}>
         {coverUrl ? (
-          <Image source={{ uri: coverUrl }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+          <Image source={{ uri: coverUrl }} style={StyleSheet.absoluteFill} resizeMode="cover" />
         ) : (
-          <View style={[StyleSheet.absoluteFillObject, styles.placeholder]} />
+          <View style={[StyleSheet.absoluteFill, styles.placeholder]} />
         )}
 
         {/* Gradient overlay */}
@@ -114,7 +114,7 @@ export function AnimeCardWide({ title, subtitle, image, progress, onPress, meta 
   return (
     <TouchableOpacity onPress={onPress} style={wide.container} activeOpacity={0.8}>
       <View style={wide.thumb}>
-        {image ? <Image source={{ uri: image }} style={StyleSheet.absoluteFillObject} resizeMode="cover" /> : null}
+        {image ? <Image source={{ uri: image }} style={StyleSheet.absoluteFill} resizeMode="cover" /> : null}
         {/* Progress bar at bottom of thumb */}
         {progress !== undefined && progress > 0 && (
           <View style={wide.progressTrack}>
@@ -151,7 +151,7 @@ const styles = StyleSheet.create({
   },
   placeholder: { backgroundColor: Colors.surfaceHover },
   gradient: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'transparent',
   },
   rankBadge: {

@@ -3,6 +3,7 @@ import {
   View, Text, Image, TouchableOpacity, StyleSheet,
   Dimensions, FlatList,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, FontSize, FontWeight, Spacing, Radius } from '../lib/theme';
@@ -60,9 +61,13 @@ export function HeroCarousel({ items }: HeroCarouselProps) {
         )}
       />
 
-      {/* Gradient overlays */}
-      <View style={styles.gradientBottom} pointerEvents="none" />
-      <View style={styles.gradientTop} pointerEvents="none" />
+      {/* Smooth bottom gradient for text readability */}
+      <LinearGradient
+        colors={['transparent', 'rgba(26,29,35,0.8)', 'rgba(26,29,35,1)']}
+        locations={[0, 0.7, 1]}
+        style={styles.gradientBottom}
+        pointerEvents="none"
+      />
 
       {/* Content */}
       <View style={styles.content}>
@@ -105,8 +110,6 @@ const styles = StyleSheet.create({
     width: SCREEN_W,
     marginTop: -72, // pull under header
     overflow: 'hidden',
-    borderBottomLeftRadius: Radius.xxl,
-    borderBottomRightRadius: Radius.xxl,
     backgroundColor: Colors.backgroundAlt,
   },
   image: {
@@ -114,50 +117,48 @@ const styles = StyleSheet.create({
     height: 420,
   },
   gradientBottom: {
-    ...StyleSheet.absoluteFillObject,
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
     top: '30%',
-    backgroundColor: 'rgba(26,29,35,0)',
-    // React Native doesn't have CSS gradients natively — use Expo LinearGradient in production
-    // For now we use a semi-transparent overlay
-    background: undefined,
   },
-  gradientTop: {
-    ...StyleSheet.absoluteFillObject,
-    bottom: '70%',
-    backgroundColor: 'rgba(26,29,35,0.6)',
-  },
+
   content: {
     position: 'absolute',
-    bottom: Spacing.xxl,
+    bottom: 8,
     left: Spacing.lg,
     right: Spacing.lg,
   },
   title: {
-    fontSize: FontSize.xxxl,
+    fontSize: FontSize.xl,
     fontWeight: FontWeight.bold,
     color: Colors.foreground,
-    lineHeight: 36,
+    lineHeight: 28,
     marginBottom: 4,
     textShadowColor: 'rgba(0,0,0,0.8)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 6,
   },
   meta: {
-    fontSize: FontSize.sm,
+    fontSize: 12,
     color: Colors.foregroundMuted,
-    marginBottom: Spacing.lg,
+    marginBottom: Spacing.md,
     fontWeight: FontWeight.medium,
+    textShadowColor: 'rgba(0,0,0,0.9)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
   },
   playBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     backgroundColor: Colors.primary,
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: 10,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: 8,
     borderRadius: Radius.pill,
     alignSelf: 'flex-start',
-    marginBottom: Spacing.lg,
+    marginBottom: Spacing.md,
     shadowColor: Colors.primary,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.4,
@@ -166,7 +167,7 @@ const styles = StyleSheet.create({
   },
   playText: {
     color: '#fff',
-    fontSize: FontSize.base,
+    fontSize: FontSize.sm,
     fontWeight: FontWeight.bold,
   },
   dots: {

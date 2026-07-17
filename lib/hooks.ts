@@ -2,9 +2,9 @@ import useSWR from 'swr';
 import {
   getTopAnime, getPopularAnime, getTopRatedAnime, getAiringAnime,
   getUpcomingAnime, getSeasonalAnime, getMovies, getOVAs,
-  searchAnime, getAnimeDetails, getAnimeEpisodes, getAnimeRecommendations,
+  searchAnime, getAnimeDetails, getAllAnimeEpisodes, getAnimeSeasons, getAnimeRecommendations,
   getCurrentSeason,
-  type JikanAnime, type JikanEpisode,
+  type JikanAnime, type JikanEpisode, type AnimeRelation,
 } from './jikan';
 
 const SWR_OPTS = {
@@ -20,6 +20,22 @@ export function useTrending(perPage = 15) {
   const { data, error, isLoading } = useSWR(
     ['trending', perPage],
     () => getTopAnime(1, perPage),
+    SWR_OPTS
+  );
+  return { anime: (data ?? []) as JikanAnime[], isLoading, error };
+}
+
+export function useCustomBanner(ids: number[]) {
+  const { data, error, isLoading } = useSWR(
+    ['customBanner', ids.join(',')],
+    async () => {
+      const promises = ids.map(id => getAnimeDetails(id).catch(e => {
+        console.error(`Failed to fetch custom banner item ${id}:`, e);
+        return null;
+      }));
+      const results = await Promise.all(promises);
+      return results.filter(Boolean);
+    },
     SWR_OPTS
   );
   return { anime: (data ?? []) as JikanAnime[], isLoading, error };
@@ -89,11 +105,18 @@ export function useUpcoming(perPage = 15) {
   return { anime: (data ?? []) as JikanAnime[], isLoading, error };
 }
 
-export function useSearch(query: string, format?: string) {
+export function useSearch(
+  query: string, 
+  options: { type?: string; year?: number; genre?: string; sort?: string; limit?: number } = {}
+) {
   const { data, error, isLoading } = useSWR(
-    query.length >= 2 ? ['search', query, format] : null,
-    () => searchAnime(query, { type: format }),
-    { ...SWR_OPTS, dedupingInterval: 0 }
+    ['search', query, options.type, options.year, options.genre, options.sort, options.limit],
+    async () => {
+      // Allow searching by categories/genres even if query is empty
+      if (!query && !options.type && !options.genre && !options.year) return [];
+      return searchAnime(query, options);
+    },
+    SWR_OPTS
   );
   return { results: (data ?? []) as JikanAnime[], isLoading, error };
 }
@@ -107,19 +130,26 @@ export function useAnimeDetails(id: number | null) {
   return { anime: data ?? null, isLoading, error };
 }
 
-export function useAnimeEpisodes(id: number | null, page = 1) {
+export function useAnimeEpisodes(id: number | null) {
   const { data, error, isLoading } = useSWR(
-    id ? ['episodes', id, page] : null,
-    () => getAnimeEpisodes(id!, page),
+    id ? ['episodes', id] : null,
+    () => getAllAnimeEpisodes(id!),
     { ...SWR_OPTS, dedupingInterval: 600000 }
   );
   return {
-    episodes: data?.episodes ?? [],
-    hasNextPage: data?.hasNextPage ?? false,
-    total: data?.total ?? null,
+    episodes: data ?? [],
     isLoading,
     error,
   };
+}
+
+export function useAnimeSeasons(id: number | null) {
+  const { data, error, isLoading } = useSWR(
+    id ? ['seasons', id] : null,
+    () => getAnimeSeasons(id!),
+    { ...SWR_OPTS, dedupingInterval: 600000 }
+  );
+  return { seasons: (data ?? []) as AnimeRelation[], isLoading, error };
 }
 
 export function useAnimeRecommendations(id: number | null) {

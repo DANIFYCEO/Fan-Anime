@@ -1,8 +1,8 @@
 import React from 'react';
 import {
-  View, Text, FlatList, StyleSheet, SafeAreaView, StatusBar, TouchableOpacity,
+  View, Text, FlatList, StyleSheet, SafeAreaView, StatusBar, TouchableOpacity, Image,
 } from 'react-native';
-import { Image } from 'expo-image';
+
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useStore } from '../../lib/store';
@@ -55,7 +55,8 @@ export default function WatchlistScreen() {
             style={styles.card}
             activeOpacity={0.8}
           >
-            <Image source={{ uri: item.image }} style={styles.thumb} contentFit="cover" />
+      <Image source={{ uri: item.image }} style={styles.thumb} resizeMode="cover" />
+
 
             <View style={styles.info}>
               <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>

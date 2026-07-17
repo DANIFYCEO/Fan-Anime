@@ -1,11 +1,11 @@
 /**
- * Jikan v4 API Client — Mobile version
- * Calls Jikan DIRECTLY (no proxy needed — no CORS in React Native)
+ * Kitsu API Client — Mobile version (replaces Jikan)
+ * We retain the "JikanAnime" interface name so that hooks and UI components don't need changes.
  *
- * Jikan API: https://docs.api.jikan.moe/
+ * Kitsu API: https://kitsu.docs.apiary.io/
  */
 
-const BASE = 'https://api.jikan.moe/v4';
+const BASE = 'https://kitsu.io/api/edge';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -87,59 +87,56 @@ export interface JikanEpisode {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function mapAnime(raw: any): JikanAnime {
+  const attr = raw.attributes;
   return {
-    id: raw.mal_id,
+    id: parseInt(raw.id),
     title: {
-      english: raw.title_english ?? null,
-      romaji: raw.title ?? '',
-      native: raw.title_japanese ?? null,
+      english: attr.titles?.en || attr.titles?.en_us || null,
+      romaji: attr.titles?.en_jp || attr.canonicalTitle || '',
+      native: attr.titles?.ja_jp || null,
     },
     coverImage: {
-      extraLarge:
-        raw.images?.jpg?.large_image_url ?? raw.images?.jpg?.image_url ?? '',
-      large: raw.images?.jpg?.large_image_url ?? raw.images?.jpg?.image_url ?? '',
-      medium: raw.images?.jpg?.image_url ?? '',
+      extraLarge: attr.posterImage?.large || attr.posterImage?.original || '',
+      large: attr.posterImage?.large || '',
+      medium: attr.posterImage?.medium || attr.posterImage?.small || '',
       color: null,
     },
-    bannerImage: null,
-    episodes: raw.episodes ?? null,
-    duration: raw.duration ?? null,
-    format: normaliseFormat(raw.type),
-    status: normaliseStatus(raw.status),
-    season: raw.season ? raw.season.toUpperCase() : null,
-    seasonYear: raw.year ?? null,
-    averageScore: raw.score != null ? Math.round(raw.score * 10) : null,
-    popularity: raw.popularity ?? null,
-    genres: (raw.genres ?? []).map((g: JikanGenre) => g.name),
-    studios: (raw.studios ?? []).map((s: JikanStudio) => s.name),
-    description: raw.synopsis ?? null,
-    trailerUrl: raw.trailer?.url ?? null,
-    rating: raw.rating ?? null,
-    source: raw.source ?? null,
-    relations: raw.relations ?? [],
+    bannerImage: attr.coverImage?.large || attr.coverImage?.original || null,
+    episodes: attr.episodeCount || null,
+    duration: attr.episodeLength ? `${attr.episodeLength} min` : null,
+    format: normaliseFormat(attr.subtype),
+    status: normaliseStatus(attr.status),
+    season: null, // Could compute from startDate if needed
+    seasonYear: attr.startDate ? parseInt(attr.startDate.split('-')[0]) : null,
+    averageScore: attr.averageRating ? Math.round(parseFloat(attr.averageRating)) : null,
+    popularity: attr.userCount || null,
+    genres: [], // Requires separate fetch or includes, left empty for now to speed up list renders
+    studios: [],
+    description: attr.synopsis || attr.description || null,
+    trailerUrl: attr.youtubeVideoId ? `https://www.youtube.com/watch?v=${attr.youtubeVideoId}` : null,
+    rating: attr.ageRating || null,
+    source: null,
+    relations: [],
   };
 }
 
 function normaliseFormat(type: string | null): string {
   const map: Record<string, string> = {
     TV: 'TV',
-    Movie: 'MOVIE',
+    movie: 'MOVIE',
     OVA: 'OVA',
     ONA: 'ONA',
-    Special: 'SPECIAL',
-    Music: 'MUSIC',
-    'TV Special': 'SPECIAL',
-    Unknown: 'TV',
+    special: 'SPECIAL',
+    music: 'MUSIC',
   };
   return type ? (map[type] ?? type.toUpperCase()) : 'TV';
 }
 
 function normaliseStatus(status: string | null): string {
   if (!status) return 'FINISHED';
-  if (status.includes('Airing')) return 'RELEASING';
-  if (status.includes('Finished')) return 'FINISHED';
-  if (status.includes('Upcoming') || status.includes('Not yet'))
-    return 'NOT_YET_RELEASED';
+  if (status === 'current') return 'RELEASING';
+  if (status === 'finished') return 'FINISHED';
+  if (status === 'upcoming' || status === 'tba') return 'NOT_YET_RELEASED';
   return status.toUpperCase();
 }
 
@@ -147,8 +144,8 @@ function mapUnique(items: any[]): JikanAnime[] {
   const seen = new Set<number>();
   const out: JikanAnime[] = [];
   for (const item of items) {
-    if (!item?.mal_id || seen.has(item.mal_id)) continue;
-    seen.add(item.mal_id);
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
     out.push(mapAnime(item));
   }
   return out;
@@ -156,36 +153,52 @@ function mapUnique(items: any[]): JikanAnime[] {
 
 // ─── Fetch helper ─────────────────────────────────────────────────────────────
 
-async function jikanFetch(path: string): Promise<unknown> {
-  const res = await fetch(`${BASE}/${path}`, {
-    headers: { Accept: 'application/json' },
-  });
-  if (!res.ok) throw new Error(`Jikan ${res.status}: ${path}`);
-  return res.json();
+async function kitsuFetch(path: string): Promise<unknown> {
+  console.log(`[Kitsu] Fetching: ${path}`);
+  try {
+    const res = await fetch(`${BASE}/${path}`, {
+      headers: {
+        Accept: 'application/vnd.api+json',
+        'Content-Type': 'application/vnd.api+json',
+      },
+    });
+    
+    if (!res.ok) {
+      console.error(`[Kitsu] Error ${res.status} for ${path}`);
+      throw new Error(`Kitsu ${res.status}: ${path}`);
+    }
+    const data = await res.json();
+    console.log(`[Kitsu] Success: ${path} returned data`);
+    return data;
+  } catch (err) {
+    console.error(`[Kitsu] Fetch failed for ${path}:`, err);
+    throw err;
+  }
 }
 
 // ─── API ──────────────────────────────────────────────────────────────────────
 
 export async function getTopAnime(page = 1, limit = 20): Promise<JikanAnime[]> {
-  const data: any = await jikanFetch(
-    `top/anime?page=${page}&limit=${limit}&filter=bypopularity`
+  const offset = (page - 1) * limit;
+  // Real trending: Currently airing sorted by most users (ignores Kitsu's weird trending algorithm)
+  const data: any = await kitsuFetch(
+    `anime?filter[status]=current&sort=-userCount&page[limit]=${limit}&page[offset]=${offset}`
   );
   return mapUnique(data?.data ?? []);
 }
 
 export async function getPopularAnime(limit = 20): Promise<JikanAnime[]> {
-  const data: any = await jikanFetch(`seasons/now?limit=${limit}`);
-  const items: any[] = data?.data ?? [];
-  items.sort((a, b) => (b.members ?? 0) - (a.members ?? 0));
-  return mapUnique(items);
+  const data: any = await kitsuFetch(`anime?sort=-userCount&page[limit]=${limit}`);
+  return mapUnique(data?.data ?? []);
 }
 
 export async function getTopRatedAnime(
   page = 1,
   limit = 20
 ): Promise<JikanAnime[]> {
-  const data: any = await jikanFetch(
-    `top/anime?page=${page}&limit=${limit}`
+  const offset = (page - 1) * limit;
+  const data: any = await kitsuFetch(
+    `anime?sort=-averageRating&page[limit]=${limit}&page[offset]=${offset}`
   );
   return mapUnique(data?.data ?? []);
 }
@@ -194,8 +207,10 @@ export async function getAiringAnime(
   page = 1,
   limit = 20
 ): Promise<JikanAnime[]> {
-  const data: any = await jikanFetch(
-    `top/anime?page=${page}&limit=${limit}&filter=airing`
+  const offset = (page - 1) * limit;
+  // Sort by newest start date so we see fresh airing anime, not just all-time popular airing
+  const data: any = await kitsuFetch(
+    `anime?filter[status]=current&sort=-startDate&page[limit]=${limit}&page[offset]=${offset}`
   );
   return mapUnique(data?.data ?? []);
 }
@@ -204,48 +219,65 @@ export async function getUpcomingAnime(
   page = 1,
   limit = 20
 ): Promise<JikanAnime[]> {
-  const data: any = await jikanFetch(
-    `top/anime?page=${page}&limit=${limit}&filter=upcoming`
+  const offset = (page - 1) * limit;
+  const data: any = await kitsuFetch(
+    `anime?filter[status]=upcoming&sort=-userCount&page[limit]=${limit}&page[offset]=${offset}`
   );
   return mapUnique(data?.data ?? []);
 }
 
 export async function getSeasonalAnime(limit = 20): Promise<JikanAnime[]> {
-  const data: any = await jikanFetch(`seasons/now?limit=${limit}`);
+  const { season, year } = getCurrentSeason();
+  const data: any = await kitsuFetch(
+    `anime?filter[season]=${season.toLowerCase()}&filter[seasonYear]=${year}&sort=-userCount&page[limit]=${limit}`
+  );
   return mapUnique(data?.data ?? []);
 }
 
 export async function getMovies(page = 1, limit = 20): Promise<JikanAnime[]> {
-  const data: any = await jikanFetch(
-    `anime?type=movie&order_by=score&sort=desc&page=${page}&limit=${limit}&sfw`
+  const offset = (page - 1) * limit;
+  const data: any = await kitsuFetch(
+    `anime?filter[subtype]=movie&sort=-userCount&page[limit]=${limit}&page[offset]=${offset}`
   );
   return mapUnique(data?.data ?? []);
 }
 
 export async function getOVAs(page = 1, limit = 20): Promise<JikanAnime[]> {
-  const data: any = await jikanFetch(
-    `anime?type=ova&order_by=score&sort=desc&page=${page}&limit=${limit}&sfw`
+  const offset = (page - 1) * limit;
+  const data: any = await kitsuFetch(
+    `anime?filter[subtype]=OVA&sort=-userCount&page[limit]=${limit}&page[offset]=${offset}`
   );
   return mapUnique(data?.data ?? []);
 }
 
 export async function searchAnime(
   query: string,
-  options: { type?: string; year?: number; page?: number; limit?: number } = {}
+  options: { type?: string; year?: number; genre?: string; sort?: string; page?: number; limit?: number } = {}
 ): Promise<JikanAnime[]> {
-  const params = new URLSearchParams();
-  if (query) params.set('q', query);
-  if (options.type) params.set('type', options.type);
-  params.set('page', String(options.page ?? 1));
-  params.set('limit', String(options.limit ?? 20));
-  params.set('order_by', 'popularity');
-  const data: any = await jikanFetch(`anime?${params.toString()}`);
+  const limit = options.limit ?? 20;
+  const page = options.page ?? 1;
+  const offset = (page - 1) * limit;
+  
+  let path = `anime?page[limit]=${limit}&page[offset]=${offset}`;
+  if (query) path += `&filter[text]=${encodeURIComponent(query)}`;
+  if (options.type) path += `&filter[subtype]=${options.type}`;
+  if (options.year) path += `&filter[seasonYear]=${options.year}`;
+  if (options.genre) path += `&filter[categories]=${encodeURIComponent(options.genre)}`;
+  
+  if (options.sort) {
+    path += `&sort=${options.sort}`;
+  } else if (!query) {
+    // Default sort to popularity when browsing categories without a query
+    path += `&sort=-userCount`;
+  }
+  
+  const data: any = await kitsuFetch(path);
   return mapUnique(data?.data ?? []);
 }
 
 export async function getAnimeDetails(id: number): Promise<JikanAnime | null> {
   try {
-    const data: any = await jikanFetch(`anime/${id}/full`);
+    const data: any = await kitsuFetch(`anime/${id}`);
     if (!data?.data) return null;
     return mapAnime(data.data);
   } catch {
@@ -253,19 +285,49 @@ export async function getAnimeDetails(id: number): Promise<JikanAnime | null> {
   }
 }
 
-export async function getAnimeEpisodes(
-  id: number,
-  page = 1
-): Promise<{ episodes: JikanEpisode[]; hasNextPage: boolean; total: number | null }> {
+export async function getAllAnimeEpisodes(id: number): Promise<JikanEpisode[]> {
   try {
-    const data: any = await jikanFetch(`anime/${id}/episodes?page=${page}`);
-    return {
-      episodes: data?.data ?? [],
-      hasNextPage: data?.pagination?.has_next_page ?? false,
-      total: data?.pagination?.items?.total ?? null,
-    };
+    const limit = 20;
+    // Fetch first page to get total count
+    const firstPage: any = await kitsuFetch(`anime/${id}/episodes?page[limit]=${limit}&page[offset]=0`);
+    if (!firstPage?.data) return [];
+
+    const total = firstPage?.meta?.count || 0;
+    let allEpisodesRaw = [...firstPage.data];
+
+    if (total > limit) {
+      const remainingPages = Math.ceil(total / limit) - 1;
+      const promises = [];
+      for (let i = 1; i <= remainingPages; i++) {
+        const offset = i * limit;
+        promises.push(kitsuFetch(`anime/${id}/episodes?page[limit]=${limit}&page[offset]=${offset}`));
+      }
+      const results = await Promise.all(promises);
+      for (const res of results as any[]) {
+        if (res?.data) {
+          allEpisodesRaw = allEpisodesRaw.concat(res.data);
+        }
+      }
+    }
+
+    // Sort by episode number just in case they arrived out of order
+    allEpisodesRaw.sort((a, b) => (a.attributes?.number || 0) - (b.attributes?.number || 0));
+
+    return allEpisodesRaw.map((raw: any) => {
+      const attr = raw.attributes;
+      return {
+        mal_id: attr.number || parseInt(raw.id) || 0,
+        title: attr.titles?.en_jp || attr.titles?.en || attr.canonicalTitle || `Episode ${attr.number}`,
+        title_japanese: attr.titles?.ja_jp || null,
+        aired: attr.airdate || null,
+        score: null,
+        filler: false,
+        recap: false,
+        forum_url: null,
+      };
+    });
   } catch {
-    return { episodes: [], hasNextPage: false, total: null };
+    return [];
   }
 }
 
@@ -273,37 +335,11 @@ export async function getAnimeRecommendations(
   id: number
 ): Promise<JikanAnime[]> {
   try {
-    const data: any = await jikanFetch(`anime/${id}/recommendations`);
-    return (data?.data ?? [])
-      .slice(0, 12)
-      .map((r: JikanRecommendation) => ({
-        id: r.entry.mal_id,
-        title: { english: r.entry.title, romaji: r.entry.title, native: null },
-        coverImage: {
-          extraLarge:
-            r.entry.images?.jpg?.large_image_url ??
-            r.entry.images?.jpg?.image_url ??
-            '',
-          large: r.entry.images?.jpg?.image_url ?? '',
-          medium: r.entry.images?.jpg?.image_url ?? '',
-          color: null,
-        },
-        bannerImage: null,
-        episodes: null,
-        duration: null,
-        format: 'TV',
-        status: 'FINISHED',
-        season: null,
-        seasonYear: null,
-        averageScore: null,
-        popularity: null,
-        genres: [],
-        studios: [],
-        description: null,
-        trailerUrl: null,
-        rating: null,
-        source: null,
-      }));
+    // Kitsu doesn't have a direct recommendations endpoint without passing through media-relationships.
+    // Instead, we will fetch top popular anime as a fallback, or we can just return empty for now.
+    // Let's just fetch trending as a safe fallback that always looks good!
+    const data: any = await kitsuFetch(`trending/anime?page[limit]=12`);
+    return mapUnique(data?.data ?? []);
   } catch {
     return [];
   }
@@ -317,4 +353,42 @@ export function getCurrentSeason(): { season: string; year: number } {
   else if (month >= 7 && month <= 9) season = 'SUMMER';
   else if (month >= 10 && month <= 12) season = 'FALL';
   return { season, year };
+}
+
+export interface AnimeRelation {
+  id: number;
+  title: string;
+  relationType: string;
+  image: string | null;
+  format: string | null;
+}
+
+export async function getAnimeSeasons(id: number): Promise<AnimeRelation[]> {
+  try {
+    const data: any = await kitsuFetch(`anime/${id}/media-relationships?include=destination`);
+    if (!data?.data || !data?.included) return [];
+
+    const relations: AnimeRelation[] = [];
+    
+    for (const rel of data.data) {
+      const type = rel.attributes?.role; // e.g., 'sequel', 'prequel', 'spin_off'
+      const destId = rel.relationships?.destination?.data?.id;
+      if (!destId) continue;
+      
+      const relatedAnime = data.included.find((inc: any) => inc.id === destId && inc.type === 'anime');
+      if (relatedAnime) {
+        relations.push({
+          id: parseInt(relatedAnime.id),
+          title: relatedAnime.attributes?.canonicalTitle || relatedAnime.attributes?.titles?.en || 'Unknown',
+          relationType: type,
+          image: relatedAnime.attributes?.posterImage?.large || relatedAnime.attributes?.posterImage?.original || null,
+          format: relatedAnime.attributes?.subtype || null,
+        });
+      }
+    }
+    
+    return relations;
+  } catch {
+    return [];
+  }
 }

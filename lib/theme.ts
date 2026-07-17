@@ -1,4 +1,5 @@
-// AniVerse Design Tokens
+// FAN ANIME Design Tokens
+
 // Mirrors globals.css exactly so the mobile app looks identical to the web app
 
 export const Colors = {

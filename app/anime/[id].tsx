@@ -1,17 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, ScrollView, Image, TouchableOpacity, StyleSheet,
-  SafeAreaView, StatusBar, ActivityIndicator,
+  SafeAreaView, StatusBar, ActivityIndicator, Alert,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useAnimeDetails, useAnimeEpisodes, useAnimeRecommendations } from '../../lib/hooks';
+import { useAnimeDetails, useAnimeEpisodes, useAnimeSeasons, useAnimeRecommendations } from '../../lib/hooks';
 import { useStore } from '../../lib/store';
 import { Colors, FontSize, FontWeight, Spacing, Radius } from '../../lib/theme';
+import { downloadEpisodeWithUrl } from '../../lib/download';
 import { AnimeCard } from '../../components/AnimeCard';
 import { HorizontalScroll } from '../../components/HorizontalScroll';
 import { EpisodeSkeleton } from '../../components/Skeleton';
 import type { JikanEpisode } from '../../lib/jikan';
+import { BACKEND_URL } from '../../lib/api';
 
 export default function AnimeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -20,28 +22,55 @@ export default function AnimeDetailScreen() {
 
   const { anime, isLoading } = useAnimeDetails(numId);
   const { recommendations } = useAnimeRecommendations(numId);
-  const { isInWatchlist, addToWatchlist, removeFromWatchlist } = useStore();
+  const { isInWatchlist, addToWatchlist, removeFromWatchlist, downloads, addDownload, updateDownload } = useStore();
 
   const [expandedDesc, setExpandedDesc] = useState(false);
-  const [episodePage, setEpisodePage] = useState(1);
-  const [allEpisodes, setAllEpisodes] = useState<JikanEpisode[]>([]);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [downloadQueue, setDownloadQueue] = useState<{ep: number, title: string, quality: string}[]>([]);
+  const { episodes, isLoading: loadingEps } = useAnimeEpisodes(numId);
+  const { seasons, isLoading: loadingSeasons } = useAnimeSeasons(numId);
 
-  const { episodes, hasNextPage, total, isLoading: loadingEps } = useAnimeEpisodes(numId, episodePage);
-
+  // Process Downloads via Torrent Backend API
   useEffect(() => {
-    if (episodes.length > 0) {
-      if (episodePage === 1) {
-        setAllEpisodes(episodes);
-      } else {
-        setAllEpisodes((prev) => {
-          const ids = new Set(prev.map((e) => e.mal_id));
-          return [...prev, ...episodes.filter((e) => !ids.has(e.mal_id))];
-        });
-        setLoadingMore(false);
+    if (downloadQueue.length === 0 || !anime) return;
+    
+    let isMounted = true;
+    const processQueue = async () => {
+      const currentItem = downloadQueue[0];
+      try {
+        const animeTitle = anime.title.english || anime.title.romaji || '';
+        
+        const searchRes = await fetch(`${BACKEND_URL}/api/download-links?title=${encodeURIComponent(animeTitle)}&episode=${currentItem.ep}`);
+        if (!searchRes.ok) throw new Error("Failed to reach backend API. Is the server running?");
+        
+        const streamData = await searchRes.json();
+        if (streamData.error) throw new Error(streamData.error);
+        if (!streamData.sources || streamData.sources.length === 0) throw new Error("No download links found");
+        
+        // Find preferred quality link
+        let selectedSource = streamData.sources.find((s: any) => s.quality === currentItem.quality);
+        if (!selectedSource) {
+          // Fallback to closest or first
+          selectedSource = streamData.sources[0];
+        }
+        
+        const fullUrl = selectedSource.url;
+        
+        if (isMounted) {
+          downloadEpisodeWithUrl(numId, anime.title.romaji ?? anime.title.english, currentItem.ep, currentItem.title ?? '', fullUrl);
+          setDownloadQueue(prev => prev.slice(1));
+        }
+      } catch (err: any) {
+        if (isMounted) {
+          updateDownload(numId, currentItem.ep, { status: 'failed', error: err.message });
+          setDownloadQueue(prev => prev.slice(1));
+        }
       }
-    }
-  }, [episodes, episodePage]);
+    };
+    
+    processQueue();
+    
+    return () => { isMounted = false; };
+  }, [downloadQueue, anime, numId]);
 
   if (isLoading || !anime) {
     return (
@@ -57,14 +86,28 @@ export default function AnimeDetailScreen() {
 
   const title = anime.title.english ?? anime.title.romaji;
   const inWatchlist = isInWatchlist(anime.id);
-  const episodeCount = total ?? anime.episodes ?? allEpisodes.length;
+  const episodeCount = anime.episodes ?? episodes.length;
 
-  const relatedSeries = (anime.relations ?? []).filter(
-    (r) =>
-      r.relation === 'Sequel' ||
-      r.relation === 'Prequel' ||
-      r.relation === 'Alternative version'
-  );
+  let relatedSeriesNormalized = [];
+  if (seasons.length > 0) {
+    relatedSeriesNormalized = seasons.map(s => ({
+      id: s.id,
+      relation: s.relationType.replace('_', ' '),
+      title: s.title,
+    }));
+  } else if (anime.relations) {
+    anime.relations
+      .filter((r) => r.relation === 'Sequel' || r.relation === 'Prequel' || r.relation === 'Alternative version')
+      .forEach((r) => {
+        r.entry.forEach((entry) => {
+          relatedSeriesNormalized.push({
+            id: entry.mal_id,
+            relation: r.relation,
+            title: entry.name,
+          });
+        });
+      });
+  }
 
   const handleWatchlist = () => {
     if (inWatchlist) removeFromWatchlist(anime.id);
@@ -101,7 +144,7 @@ export default function AnimeDetailScreen() {
         <View style={styles.banner}>
           <Image
             source={{ uri: anime.coverImage.extraLarge }}
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
             resizeMode="cover"
           />
           <View style={styles.bannerGradient} />
@@ -227,43 +270,67 @@ export default function AnimeDetailScreen() {
           </View>
 
           {/* Related Series */}
-          {relatedSeries.length > 0 && (
+          {relatedSeriesNormalized.length > 0 && (
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Related Series</Text>
-              {relatedSeries.map((rel) =>
-                rel.entry.map((entry) => (
-                  <TouchableOpacity
-                    key={entry.mal_id}
-                    onPress={() => router.push(`/anime/${entry.mal_id}`)}
-                    style={styles.relatedRow}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.relatedRelation}>{rel.relation}</Text>
-                      <Text style={styles.relatedTitle} numberOfLines={1}>{entry.name}</Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={16} color={Colors.foregroundMuted} />
-                  </TouchableOpacity>
-                ))
-              )}
+              {relatedSeriesNormalized.map((rel) => (
+                <TouchableOpacity
+                  key={rel.id}
+                  onPress={() => router.push(`/anime/${rel.id}`)}
+                  style={styles.relatedRow}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.relatedRelation}>{rel.relation}</Text>
+                    <Text style={styles.relatedTitle} numberOfLines={1}>{rel.title}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={Colors.foregroundMuted} />
+                </TouchableOpacity>
+              ))}
             </View>
           )}
 
           {/* Episodes */}
           <View style={styles.section}>
             <View style={styles.epHeader}>
-              <Text style={styles.sectionTitle}>Episodes</Text>
-              {episodeCount > 0 && (
-                <Text style={styles.epCount}>{episodeCount} Episodes</Text>
+              <View>
+                <Text style={styles.sectionTitle}>Episodes</Text>
+                {episodeCount > 0 && (
+                  <Text style={styles.epCount}>{episodeCount} Episodes</Text>
+                )}
+              </View>
+              {episodes.length > 0 && (
+                <TouchableOpacity 
+                  style={styles.downloadSeasonBtn}
+                  onPress={() => { 
+                    const newQueue = episodes.map(ep => ({ ep: ep.mal_id, title: ep.title ?? `Episode ${ep.mal_id}`, quality: '720' }));
+                    setDownloadQueue(prev => [...prev, ...newQueue]);
+                    // Mark them all as fetching
+                    newQueue.forEach(item => {
+                      addDownload({
+                        animeId: numId,
+                        animeTitle: anime.title.romaji ?? anime.title.english,
+                        episodeNumber: item.ep,
+                        episodeTitle: item.title,
+                        status: 'fetching_url',
+                        progress: 0,
+                        downloadUri: '',
+                      });
+                    });
+                  }}
+                >
+                  <Ionicons name="download-outline" size={18} color={Colors.primary} />
+                  <Text style={styles.downloadSeasonText}>Download All</Text>
+                </TouchableOpacity>
               )}
             </View>
 
-            {loadingEps && allEpisodes.length === 0 ? (
+            {loadingEps && episodes.length === 0 ? (
               <View>
                 {[...Array(5)].map((_, i) => <EpisodeSkeleton key={i} />)}
               </View>
-            ) : allEpisodes.length > 0 ? (
+            ) : episodes.length > 0 ? (
               <>
-                {allEpisodes.map((ep) => (
+                {episodes.map((ep) => (
                   <TouchableOpacity
                     key={ep.mal_id}
                     onPress={() => router.push(`/watch/${anime.id}?ep=${ep.mal_id}`)}
@@ -292,27 +359,55 @@ export default function AnimeDetailScreen() {
                         )}
                       </View>
                     </View>
-                    {ep.score && ep.score > 0 && (
-                      <View style={styles.epScore}>
-                        <Ionicons name="star" size={10} color={Colors.secondary} />
-                        <Text style={styles.epScoreText}>{ep.score.toFixed(1)}</Text>
-                      </View>
-                    )}
+                    
+                    <TouchableOpacity 
+                      style={styles.epDownloadBtn}
+                      onPress={(e) => { 
+                        e.stopPropagation(); 
+                        const isDownloading = downloads.find(d => d.animeId === numId && d.episodeNumber === ep.mal_id);
+                        if (!isDownloading) {
+                          const epTitle = ep.title ?? `Episode ${ep.mal_id}`;
+                          
+                          const enqueueDownload = (quality: string) => {
+                            setDownloadQueue(prev => [...prev, { ep: ep.mal_id, title: epTitle, quality }]);
+                            addDownload({
+                              animeId: numId,
+                              animeTitle: title,
+                              episodeNumber: ep.mal_id,
+                              episodeTitle: epTitle,
+                              status: 'fetching_url',
+                              progress: 0,
+                              downloadUri: '',
+                            });
+                          };
+
+                          Alert.alert(
+                            "Select Quality",
+                            "Choose download resolution",
+                            [
+                              { text: "360p", onPress: () => enqueueDownload("360") },
+                              { text: "480p", onPress: () => enqueueDownload("480") },
+                              { text: "720p", onPress: () => enqueueDownload("720") }
+                            ],
+                            { cancelable: true }
+                          );
+                        }
+                      }}
+                    >
+                      {(() => {
+                        const dl = downloads.find(d => d.animeId === numId && d.episodeNumber === ep.mal_id);
+                        if (dl?.status === 'fetching_url' || dl?.status === 'downloading') {
+                          return <ActivityIndicator size="small" color={Colors.primary} />;
+                        } else if (dl?.status === 'completed') {
+                          return <Ionicons name="checkmark-circle" size={20} color={Colors.primary} />;
+                        } else {
+                          return <Ionicons name="download-outline" size={20} color={Colors.foregroundMuted} />;
+                        }
+                      })()}
+                    </TouchableOpacity>
+                    
                   </TouchableOpacity>
                 ))}
-
-                {hasNextPage && (
-                  <TouchableOpacity
-                    onPress={() => { setLoadingMore(true); setEpisodePage((p) => p + 1); }}
-                    style={styles.loadMoreBtn}
-                    disabled={loadingMore}
-                  >
-                    <Text style={styles.loadMoreText}>
-                      {loadingMore ? 'Loading...' : 'Load More Episodes'}
-                    </Text>
-                    <Ionicons name="chevron-down" size={16} color={Colors.foregroundMuted} />
-                  </TouchableOpacity>
-                )}
               </>
             ) : (
               <View style={styles.epEmpty}>
@@ -341,7 +436,7 @@ const styles = StyleSheet.create({
   loadingText: { color: Colors.foregroundMuted, fontSize: FontSize.base },
   banner: { height: 320, position: 'relative', backgroundColor: Colors.backgroundAlt },
   bannerGradient: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(26,29,35,0.45)',
     top: '50%',
   },
@@ -464,7 +559,17 @@ const styles = StyleSheet.create({
   relatedRelation: { fontSize: 9, color: Colors.primary, fontWeight: FontWeight.bold, textTransform: 'uppercase', letterSpacing: 0.5 },
   relatedTitle: { fontSize: FontSize.sm, color: Colors.foreground, fontWeight: FontWeight.medium, marginTop: 2 },
   epHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: Spacing.md },
-  epCount: { fontSize: FontSize.sm, color: Colors.primary, fontWeight: FontWeight.medium },
+  epCount: { fontSize: FontSize.sm, color: Colors.primary, fontWeight: FontWeight.medium, marginTop: 2 },
+  downloadSeasonBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radius.pill,
+    backgroundColor: 'rgba(239,68,68,0.1)',
+  },
+  downloadSeasonText: { fontSize: FontSize.xs, fontWeight: FontWeight.semibold, color: Colors.primary },
   epRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -487,6 +592,7 @@ const styles = StyleSheet.create({
   recapText: { fontSize: 7, fontWeight: FontWeight.bold, color: '#60a5fa' },
   epScore: { flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 0 },
   epScoreText: { fontSize: 10, fontWeight: FontWeight.bold, color: Colors.secondary },
+  epDownloadBtn: { padding: 8, alignItems: 'center', justifyContent: 'center' },
   loadMoreBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -503,3 +609,7 @@ const styles = StyleSheet.create({
   epEmpty: { padding: 40, alignItems: 'center' },
   epEmptyText: { color: Colors.foregroundMuted, fontSize: FontSize.base },
 });
+
+
+
+

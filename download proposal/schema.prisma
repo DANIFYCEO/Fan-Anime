@@ -1,0 +1,337 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model User {
+  id            String    @id @default(cuid())
+  username      String    @unique
+  displayName   String
+  email         String    @unique
+  emailVerified DateTime?
+  passwordHash  String?
+  image         String?
+  avatarUrl     String?
+  bio           String?   @db.Text
+  coverUrl      String?
+  heatEarned    Int       @default(0)
+  sparksCreated Int       @default(0)
+  sparksJoined  Int       @default(0)
+  isOnline      Boolean   @default(false)
+  lastSeen      DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts         Account[]
+  sessions         Session[]
+  sparks           Spark[]
+  participations   SparkParticipant[]
+  messages         Message[]
+  notifications    Notification[]
+  animeList        UserAnimeList[]
+  downloadJobs     DownloadJob[]
+  downloadBatches  DownloadBatch[]
+}
+
+model Spark {
+  id              String   @id @default(cuid())
+  title           String
+  description     String?  @db.Text
+  creatorId       String
+  heat            Int      @default(0)
+  peakHeat        Int      @default(0)
+  messageCount    Int      @default(0)
+  participantCount Int     @default(0)
+  status          String   @default("live")
+  category        String   @default("general")
+  tags            String[] @default([])
+  maxParticipants Int      @default(50)
+  duration        Int      @default(60)
+  endsAt          DateTime
+  isPrivate       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  creator       User              @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  participants  SparkParticipant[]
+  messages      Message[]
+  heatEvents    HeatEvent[]
+
+  @@index([status])
+  @@index([heat(sort: Desc)])
+  @@index([category])
+  @@index([endsAt])
+}
+
+model SparkParticipant {
+  id      String   @id @default(cuid())
+  sparkId String
+  userId  String
+  role    String   @default("listener")
+  joinedAt DateTime @default(now())
+
+  spark Spark @relation(fields: [sparkId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([sparkId, userId])
+  @@index([sparkId])
+  @@index([userId])
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  sparkId   String
+  userId    String
+  content   String   @db.Text
+  type      String   @default("text")
+  createdAt DateTime @default(now())
+
+  spark Spark @relation(fields: [sparkId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([sparkId, createdAt])
+}
+
+model HeatEvent {
+  id        String   @id @default(cuid())
+  sparkId   String
+  userId    String?
+  type      String
+  value     Int      @default(1)
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  spark Spark @relation(fields: [sparkId], references: [id], onDelete: Cascade)
+
+  @@index([sparkId, createdAt])
+  @@index([sparkId, type])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String
+  title     String
+  body      String   @db.Text
+  sparkId   String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+  @@index([userId, createdAt])
+}
+
+model Anime {
+  id            String   @id @default(cuid())
+  malId         Int      @unique
+  title         String
+  titleJapanese String?
+  titleEnglish  String?
+  synopsis      String?  @db.Text
+  imageUrl      String?
+  bannerUrl     String?
+  type          String?
+  status        String?
+  rating        String?
+  score         Float?
+  rank          Int?
+  popularity    Int?
+  season        String?
+  year          Int?
+  genres        String[]
+  studios       String[]
+  totalEpisodes Int?
+  duration      String?
+  source        String?
+  airedFrom     DateTime?
+  airedTo       DateTime?
+  trailerUrl    String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  seasons  Season[]
+  episodes Episode[]
+  userList UserAnimeList[]
+
+  @@index([title])
+  @@index([malId])
+}
+
+model Season {
+  id       String @id @default(cuid())
+  animeId  String
+  seasonNumber Int
+  title    String?
+  imageUrl String?
+
+  anime    Anime   @relation(fields: [animeId], references: [id], onDelete: Cascade)
+  episodes Episode[]
+
+  @@unique([animeId, seasonNumber])
+  @@index([animeId])
+}
+
+model Episode {
+  id          String   @id @default(cuid())
+  animeId     String
+  seasonId    String?
+  episodeNumber Int
+  title       String?
+  titleJapanese String?
+  titleRomanji String?
+  imageUrl    String?
+  summary     String?  @db.Text
+  airDate     DateTime?
+  duration    Int?
+  filler      Boolean  @default(false)
+  recap       Boolean  @default(false)
+  isDub       Boolean  @default(false)
+  malId       Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  anime        Anime          @relation(fields: [animeId], references: [id], onDelete: Cascade)
+  season       Season?        @relation(fields: [seasonId], references: [id], onDelete: SetNull)
+  videoSources VideoSource[]
+  downloadJobs DownloadJob[]
+
+  @@unique([animeId, episodeNumber, isDub])
+  @@index([animeId, episodeNumber])
+  @@index([seasonId])
+}
+
+model VideoSource {
+  id        String @id @default(cuid())
+  episodeId String
+  label     String
+  quality   String
+  url       String @db.Text
+  type      String @default("hls")
+  lang      String @default("sub")
+  priority  Int    @default(0)
+
+  episode Episode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@index([episodeId])
+}
+
+model UserAnimeList {
+  id        String   @id @default(cuid())
+  userId    String
+  animeId   String
+  status    String   @default("plan_to_watch")
+  progress  Int      @default(0)
+  score     Int?
+  episodesWatched Int @default(0)
+  startedAt DateTime?
+  completedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  anime Anime @relation(fields: [animeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, animeId])
+  @@index([userId, status])
+}
+
+model DownloadJob {
+  id           String   @id @default(cuid())
+  userId       String
+  episodeId    String
+  animeId      String
+  animeTitle   String
+  episodeTitle String?
+  episodeNumber Int
+  seasonNumber Int?
+  quality      String   @default("720p")
+  status       String   @default("queued")
+  progress     Float    @default(0)
+  format       String   @default("mp4")
+  fileSize     BigInt?
+  filePath     String?
+  error        String?  @db.Text
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  episode    Episode            @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  batchJobs  DownloadBatchJob[]
+
+  @@index([userId, status])
+  @@index([status])
+}
+
+model DownloadBatch {
+  id            String   @id @default(cuid())
+  userId        String
+  title         String
+  totalEpisodes Int
+  completedEpisodes Int @default(0)
+  status        String   @default("queued")
+  format        String   @default("zip")
+  filePath      String?
+  fileSize      BigInt?
+  error         String?  @db.Text
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+
+  jobs DownloadBatchJob[]
+}
+
+model DownloadBatchJob {
+  id        String   @id @default(cuid())
+  batchId   String
+  jobId     String
+  createdAt DateTime @default(now())
+
+  batch DownloadBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  job   DownloadJob   @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, jobId])
+}
